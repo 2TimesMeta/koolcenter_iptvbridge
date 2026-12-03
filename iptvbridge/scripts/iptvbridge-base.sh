@@ -17,7 +17,14 @@ load_config(){
 eval $(dbus export iptvbridge_)
 [ -z "${iptvbridge_enable}" ] && iptvbridge_enable=0
 [ -z "${iptvbridge_wan}" ] && iptvbridge_wan=eth1
-[ -z "${iptvbridge_lan}" ] && iptvbridge_lan=lan4
+# LAN 口没有配置时退回 br0 的最后一个成员口（写死 lan4 在 eth 命名的机型上不存在）
+if [ -z "${iptvbridge_lan}" ]; then
+iptvbridge_lan=""
+for _P in $(ls /sys/class/net/br0/brif 2>/dev/null); do
+[ -n "${_P}" ] && iptvbridge_lan="${_P}"
+done
+[ -n "${iptvbridge_lan}" ] || iptvbridge_lan=lan4
+fi
 [ -z "${iptvbridge_vid}" ] && iptvbridge_vid=43
 [ -z "${iptvbridge_snooping}" ] && iptvbridge_snooping=0
 [ -z "${iptvbridge_querier}" ] && iptvbridge_querier=0
@@ -43,10 +50,12 @@ LANV="${iptvbridge_lan}.${iptvbridge_vid}"
 }
 
 wait_iface(){
+# 只等开机早期网口注册的那一小会儿（最多 5 秒）。配置写错时不能在这里长等：
+# 网页提交是同步等待后端返回的，等 30 秒会让页面像卡死一样。
 _i=0
 while [ ! -e "/sys/class/net/$1" ]; do
 _i=$((_i+1))
-[ ${_i} -gt 30 ] && return 1
+[ ${_i} -ge 5 ] && return 1
 sleep 1
 done
 return 0
@@ -109,8 +118,11 @@ brctl addif "${BR}" "${WANV}" 2>/dev/null
 brctl addif "${BR}" "${LANV}" 2>/dev/null
 ip link set "${BR}" up 2>/dev/null
 
-echo "${iptvbridge_snooping}" > /sys/class/net/${BR}/bridge/multicast_snooping 2>/dev/null
-echo "${iptvbridge_querier}" > /sys/class/net/${BR}/bridge/multicast_querier 2>/dev/null
+# 重定向顺序必须是「先静音 stderr、再写文件」：
+# echo x > file 2>/dev/null 里 stderr 是在文件打开失败之后才重定向的，
+# 打开失败（例如非 root、或该内核没有这个 sysfs 属性）仍会把错误打进日志。
+echo "${iptvbridge_snooping}" 2>/dev/null > /sys/class/net/${BR}/bridge/multicast_snooping
+echo "${iptvbridge_querier}" 2>/dev/null > /sys/class/net/${BR}/bridge/multicast_querier
 
 dbus set iptvbridge_last_br="${BR}"
 dbus set iptvbridge_last_wanv="${WANV}"

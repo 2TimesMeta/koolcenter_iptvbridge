@@ -17,7 +17,14 @@ echo_date "$*" | tee -a "${LOG_FILE}"
 apply_defaults(){
 [ -z "${iptvbridge_enable}" ]   && iptvbridge_enable=0
 [ -z "${iptvbridge_wan}" ]      && iptvbridge_wan=eth1
-[ -z "${iptvbridge_lan}" ]      && iptvbridge_lan=lan4
+# LAN 口没有配置时退回 br0 的最后一个成员口（写死 lan4 在 eth 命名的机型上不存在）
+if [ -z "${iptvbridge_lan}" ]; then
+iptvbridge_lan=""
+for _P in $(ls /sys/class/net/br0/brif 2>/dev/null); do
+[ -n "${_P}" ] && iptvbridge_lan="${_P}"
+done
+[ -n "${iptvbridge_lan}" ] || iptvbridge_lan=lan4
+fi
 [ -z "${iptvbridge_vid}" ]      && iptvbridge_vid=43
 [ -z "${iptvbridge_snooping}" ] && iptvbridge_snooping=0
 [ -z "${iptvbridge_querier}" ]  && iptvbridge_querier=0
@@ -71,9 +78,16 @@ else
 logger "[软件中心-WAN启动]: IPTV 单线桥未开启"
 fi
 ;;
-boot_up)
+boot_up|start_nat|restart)
 eval $(dbus export iptvbridge_)
-[ "${iptvbridge_enable}" = "1" ] && start_service
+apply_defaults
+if [ "${iptvbridge_enable}" = "1" ]; then
+logger "[软件中心-${1}]: 校准 IPTV 单线桥"
+start_service
+fi
+;;
+kill)
+stop_service
 ;;
 stop)
 stop_service

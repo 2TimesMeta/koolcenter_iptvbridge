@@ -1,3 +1,20 @@
+1.0.4
+- 规范：删除 iptvbridge/init.d/ 空目录（包内不再包含未被使用的 init.d 目录）
+- ui：开启/重启/关闭三个按钮改为与 IPTV Proxy 插件同构的显示规则
+      未开启只显示「开启」，已开启显示「重启」与「关闭」
+- ui：save() 与 iptvproxy 一致（1 开启 / 2 重启 / 其它关闭），提交成功才回显日志
+- ui：状态轮询用后端实测状态校正按钮，避免「显示关闭但桥还在」的错位
+- ui：VLAN ID 在前端先做 2-4094 范围校验
+
+1.0.3
+- 规范：config.json.js 补齐 changelog / build_date / link 字段，tags 改为空格分隔
+- 规范：新增仓库根 version 文件（第 1 行版本号、第 2 行 md5）
+- 规范：install.sh 不再硬编码版本兜底值，缺 version 文件直接失败
+- 规范：卸载脚本补齐 softcenter_module_*_md5 与 iptvbridge_last_* 清理
+- 规范：安装 S99 与 N99 双钩子，并支持 start_nat / restart / kill 动作
+- 规范：build.py 改为 Python 3，生成根 version 并回写 md5 / changelog / build_date
+- docs：新增 docs/ 开发文档
+
 1.0.2
 - 图标内容缩至约 86% 并增加透明留白，使软件中心显示尺寸与其它插件一致
 

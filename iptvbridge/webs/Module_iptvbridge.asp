@@ -194,17 +194,22 @@ if (dbus['iptvbridge_version'] && E('iptvbridge_version'))
 E('iptvbridge_version').innerHTML = ' - ' + dbus['iptvbridge_version'];
 }
 
-function show_hide_element() {
-if (dbus['iptvbridge_enable'] == '1') {
-if (E('iptvbridge_apply_1')) E('iptvbridge_apply_1').style.display = 'none';
-if (E('iptvbridge_apply_2')) E('iptvbridge_apply_2').style.display = '';
-if (E('iptvbridge_apply_0')) E('iptvbridge_apply_0').style.display = '';
-} else {
-if (E('iptvbridge_apply_1')) E('iptvbridge_apply_1').style.display = '';
-if (E('iptvbridge_apply_2')) E('iptvbridge_apply_2').style.display = 'none';
-if (E('iptvbridge_apply_0')) E('iptvbridge_apply_0').style.display = 'none';
-}
-if (E('iptvbridge_enable')) E('iptvbridge_enable').value = dbus['iptvbridge_enable'] || '0';
+// 按钮显示规则与 IPTV Proxy 插件保持一致：
+//   未开启 → 只显示「开启」；已开启 → 显示「重启」与「关闭」。
+// 运行态以 dbus 的 iptvbridge_enable 为准，三个插件用同一套判断。
+function show_hide_element(){
+	if(dbus['iptvbridge_enable'] == '1'){
+		E('iptvbridge_apply_1').style.display = 'none';
+		E('iptvbridge_apply_2').style.display = '';
+		E('iptvbridge_apply_0').style.display = '';
+	}else{
+		E('iptvbridge_apply_1').style.display = '';
+		E('iptvbridge_apply_2').style.display = 'none';
+		E('iptvbridge_apply_0').style.display = 'none';
+	}
+	if (E('iptvbridge_enable')) {
+		E('iptvbridge_enable').value = dbus['iptvbridge_enable'] || '0';
+	}
 }
 
 function check_status() {
@@ -219,6 +224,15 @@ success: function(response) {
 var p = String(response.result).split("|");
 var state = p[0] || '未知';
 if (E('iptvbridge_status')) E('iptvbridge_status').innerHTML = state;
+// 桥的状态由后端实测得到；如果它与页面记住的开关不一致（例如被开机钩子
+// 重建、或在别处改过 dbus），以实测状态为准同步按钮，避免出现「显示关闭
+// 但桥其实还在」的错位。
+var running = (state.indexOf('运行中') == 0) ? '1' : '0';
+if (state == '已关闭' || state == '未运行' || state.indexOf('成员不完整') != -1) { running = '0'; }
+if (running == '1' && dbus['iptvbridge_enable'] != '1') {
+dbus['iptvbridge_enable'] = '1';
+show_hide_element();
+}
 },
 error: function() {
 if (E('iptvbridge_status')) E('iptvbridge_status').innerHTML = '查询失败';
@@ -227,26 +241,44 @@ if (E('iptvbridge_status')) E('iptvbridge_status').innerHTML = '查询失败';
 setTimeout(check_status, 10000);
 }
 
-function save(flag) {
-var d = {};
-d['iptvbridge_enable'] = String(flag);
-d['iptvbridge_wan'] = iface_value('iptvbridge_wan');
-d['iptvbridge_lan'] = iface_value('iptvbridge_lan');
-d['iptvbridge_vid'] = E('iptvbridge_vid').value.replace(/^\s+|\s+$/g, '');
-d['iptvbridge_snooping'] = E('iptvbridge_snooping').checked ? '1' : '0';
-d['iptvbridge_querier'] = E('iptvbridge_querier').checked ? '1' : '0';
-var id = parseInt(Math.random() * 100000000);
-var postData = {"id": id, "method": "iptvbridge_config.sh", "params": ["web_submit"], "fields": d};
-$.ajax({
-type: "POST",
-url: "/_api/",
-data: JSON.stringify(postData),
-dataType: "json",
-success: function(response) {
-get_log(2);
-setTimeout(check_status, 1500);
-}
-});
+// 提交并启停，参数与 IPTV Proxy 插件一致：1=开启，2=重启，其它=关闭。
+function save(flag){
+	var db_iptvbridge = {};
+	if(flag){
+		db_iptvbridge['iptvbridge_enable'] = String(flag);
+	}else{
+		db_iptvbridge['iptvbridge_enable'] = '0';
+	}
+	// 接口项是「下拉框 + 可选的手动输入」，最终值交给 iface_value 决定
+	db_iptvbridge['iptvbridge_wan'] = iface_value('iptvbridge_wan');
+	db_iptvbridge['iptvbridge_lan'] = iface_value('iptvbridge_lan');
+	db_iptvbridge['iptvbridge_vid'] = String(E('iptvbridge_vid').value || '').replace(/^\s+|\s+$/g, '');
+	db_iptvbridge['iptvbridge_snooping'] = E('iptvbridge_snooping').checked ? '1' : '0';
+	db_iptvbridge['iptvbridge_querier'] = E('iptvbridge_querier').checked ? '1' : '0';
+
+	// 前端先做一次范围校验，避免把明显错误的配置写进 dbus
+	var _vid = db_iptvbridge['iptvbridge_vid'];
+	if (_vid != '') {
+		var _v = parseInt(_vid, 10);
+		if (isNaN(_v) || _v < 2 || _v > 4094) {
+			alert('VLAN ID 必须是 2-4094 之间的数字（留空按 43 处理）');
+			return;
+		}
+	}
+
+	var id = parseInt(Math.random() * 100000000);
+	var postData = {"id": id, "method": "iptvbridge_config.sh", "params": ["web_submit"], "fields": db_iptvbridge};
+	$.ajax({
+		type: "POST",
+		url: "/_api/",
+		data: JSON.stringify(postData),
+		dataType: "json",
+		success: function(response) {
+			if(response.result == id){
+				get_log(2);
+			}
+		}
+	});
 }
 
 function do_log() {
