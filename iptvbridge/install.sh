@@ -1,22 +1,26 @@
 #!/bin/sh
 # IPTV 单线桥 —— Koolshare 软件中心安装脚本
 
-source /koolshare/scripts/base.sh
+. /koolshare/scripts/base.sh
 
 MODULE=iptvbridge
 DIR=$(cd "$(dirname "$0")" && pwd)
-# 版本号只认打包进插件的 version 文件（由 build.py 从 config.json.js 生成），
-# 缺失说明安装包不完整，直接终止，避免软件中心记录一个错误的版本号。
-PLUVER=$(cat "${DIR}/version" 2>/dev/null)
-if [ -z "${PLUVER}" ]; then
-echo_date "❌ 安装包缺少 version 文件，安装终止！"
-exit 1
-fi
+PLUVER=$(cat ${DIR}/version 2>/dev/null)
+[ -z "${PLUVER}" ] && exit 1
 
 echo_date "========================================================================"
 echo_date "                        IPTV 单线桥 插件安装"
 echo_date "========================================================================"
 
+# 旧离线版没有记录 ifindex，请先由旧版本释放其桥。
+old_bridge=$(dbus get iptvbridge_last_br)
+case "$old_bridge" in
+    brv[0-9]*) if [ -d "/sys/class/net/$old_bridge/bridge" ] && [ ! -s /var/run/iptvbridge/interfaces ]; then
+        echo_date "请先在旧版 IPTV 单线桥页面关闭桥接，再重新安装。"
+        exit 1
+    fi ;;
+esac
+set -e
 # 1. 复制文件
 mkdir -p /koolshare/scripts /koolshare/webs /koolshare/res /koolshare/init.d
 cp -f ${DIR}/scripts/iptvbridge-base.sh   /koolshare/scripts/iptvbridge-base.sh
@@ -30,12 +34,10 @@ chmod +x /koolshare/scripts/iptvbridge-base.sh /koolshare/scripts/iptvbridge_con
 # 2. init.d 钩子（软件中心插件规范：同时安装 S99 与 N99）
 #    S99：由 ks-wan-start.sh 在 WAN 启动/重连时调用（参数 start/stop/restart/kill）
 #    N99：由 ks-nat-start.sh 在防火墙 / NAT 重启后调用（参数 start_nat）
-#    清掉早期手工版本的同名钩子，避免重复执行
-rm -f /koolshare/init.d/S99iptv-vlan.sh
-rm -f /koolshare/init.d/S99${MODULE}.sh /koolshare/init.d/N99${MODULE}.sh
+rm -f /koolshare/init.d/S99${MODULE}.sh
 ln -sf /koolshare/scripts/${MODULE}_config.sh /koolshare/init.d/S99${MODULE}.sh
 ln -sf /koolshare/scripts/${MODULE}_config.sh /koolshare/init.d/N99${MODULE}.sh
-chmod +x /koolshare/scripts/${MODULE}_config.sh
+chmod +x /koolshare/init.d/S99${MODULE}.sh
 
 # 3. 软件中心元数据
 dbus set softcenter_module_${MODULE}_install="1"
@@ -71,7 +73,7 @@ mkdir -p /tmp/upload
 
 # 升级/重装时如果插件本来是开启的，立即按当前配置恢复桥
 if [ "$(dbus get ${MODULE}_enable)" = "1" ]; then
-sh /koolshare/scripts/${MODULE}_config.sh start >/dev/null 2>&1
+sh /koolshare/scripts/${MODULE}_config.sh start || echo_date "桥接尚未启动，请查看插件日志。"
 fi
 
 sync

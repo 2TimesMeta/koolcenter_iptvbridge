@@ -50,8 +50,8 @@ var IFACE_CUSTOM = "__custom__";
 
 // 设置项说明：沿用固件原生的 helpcontent + openHint 弹窗，与 IGMP Proxy 插件同一逻辑/样式
 helpcontent[99] = new Array("",
-"选择接光猫的物理 WAN 接口，一般是 eth1 这类物理网口；不会列出 ppp0、eth0 或插件自己创建的 VLAN 子接口。",
-"选择接 IPTV 设备或下游路由器的物理 LAN 接口，一般是 lan4 这类物理网口。",
+"选择接光猫的物理 WAN 接口，接口名取自固件，可能是 eth0 或 eth1。",
+"选择接 IPTV 设备或下游路由器的物理 LAN 接口，共享交换芯片的机型只显示 CPU 侧父口；下游交换机也须放行运营商 VLAN。",
 "IPTV 使用的 VLAN ID。各地运营商不同，请向你的宽带运营商确认（常见为 43）。留空按 43 处理；插件会自动创建 brv<VID> 和对应的 VLAN 子接口。",
 "组播 snooping：默认关闭。当前桥只有两个端口，作为透明 IPTV 二层桥时不需要开启。",
 "组播 querier：默认关闭。桥本身没有 IP，不应主动成为组播查询器。");
@@ -155,7 +155,7 @@ dataType: "json",
 async: true,
 success: function(response) {
 var p = String(response.result).split("|");
-build_iface_select('iptvbridge_wan', p[0], 'eth1');
+build_iface_select('iptvbridge_wan', p[0], '');
 build_iface_select('iptvbridge_lan', p[1], 'lan4');
 if (callback) callback(true);
 },
@@ -257,6 +257,10 @@ function save(flag){
 	db_iptvbridge['iptvbridge_querier'] = E('iptvbridge_querier').checked ? '1' : '0';
 
 	// 前端先做一次范围校验，避免把明显错误的配置写进 dbus
+	if (flag && (!db_iptvbridge['iptvbridge_wan'] || !db_iptvbridge['iptvbridge_lan'] || db_iptvbridge['iptvbridge_wan'] == db_iptvbridge['iptvbridge_lan'])) {
+		alert('请选择两个不同的接口。');
+		return;
+	}
 	var _vid = db_iptvbridge['iptvbridge_vid'];
 	if (_vid != '') {
 		var _v = parseInt(_vid, 10);
@@ -274,6 +278,10 @@ function save(flag){
 		data: JSON.stringify(postData),
 		dataType: "json",
 		success: function(response) {
+			if (response.result == 'busy') {
+				alert('已有配置操作正在执行。');
+				return;
+			}
 			if(response.result == id){
 				get_log(2);
 			}
@@ -297,7 +305,7 @@ function get_log(flag) {
 E("ok_button").style.visibility = "hidden";
 showALLoadingBar();
 $.ajax({
-url: '/_temp/iptvbridge_log.txt',
+url: flag == 1 ? '/_temp/iptvbridge_diag.txt' : '/_temp/iptvbridge_log.txt',
 type: 'GET',
 cache: false,
 dataType: 'text',
