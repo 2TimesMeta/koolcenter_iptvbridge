@@ -1,13 +1,24 @@
-1.0.4
+1.0.5
+- feat：合并 sadog 的接口所有权追踪。建桥时按「名称 + ifindex」记入
+       /var/run/iptvbridge/interfaces，拆除时只回收仍属于本插件的接口；
+       目标接口名被占用时放弃不覆盖；拆桥两遍校验；.valid 补 ipq32 / ipq64
 - fix：诊断日志在缺少 mktemp 的固件上失效。实测 GT-AC5300 / 386_51529_koolcenter
        没有 mktemp，「诊断日志」按钮会直接 exit 1 且不生成 _diag.txt。
        mktemp 不可用时退回用 $$ 拼本进程唯一的临时文件名，保留「写完再替换」语义。
+- 规范：仓库根 version 改为单行（只写版本号），补 MIT License（根目录与插件目录各一份）
 - 规范：删除 iptvbridge/init.d/ 空目录（包内不再包含未被使用的 init.d 目录）
 - ui：开启/重启/关闭三个按钮改为与 IPTV Proxy 插件同构的显示规则
       未开启只显示「开启」，已开启显示「重启」与「关闭」
 - ui：save() 与 iptvproxy 一致（1 开启 / 2 重启 / 其它关闭），提交成功才回显日志
 - ui：状态轮询用后端实测状态校正按钮，避免「显示关闭但桥还在」的错位
 - ui：VLAN ID 在前端先做 2-4094 范围校验
+
+1.0.4
+- ui：开启/重启/关闭三个按钮改为与 IPTV Proxy 插件同构的显示规则
+- ui：save() 与 iptvproxy 一致（1 开启 / 2 重启 / 其它关闭），提交成功才回显日志
+- ui：状态轮询用后端实测状态校正按钮，避免「显示关闭但桥还在」的错位
+- ui：VLAN ID 在前端先做 2-4094 范围校验
+- 规范：删除 iptvbridge/init.d/ 空目录；config.json.js 补齐 changelog / build_date / link
 
 1.0.3
 - 规范：config.json.js 补齐 changelog / build_date / link 字段，tags 改为空格分隔
