@@ -36,7 +36,11 @@ case "$2" in
     status|ifaces) http_response "$(sh "$BASE" "$2")" ;;
     version) http_response "$(dbus get iptvbridge_version)" ;;
     log)
-        tmp=$(mktemp /tmp/upload/.iptvbridge-diag.XXXXXX) || exit 1
+        # 先写临时文件再原子替换。mktemp 不是所有固件都有（实测 GT-AC5300
+        # 386_51529_koolcenter 就没有），缺失时用 $$ 拼本进程唯一的临时名，
+        # 保留同样的「写完再换」语义。
+        tmp=$(mktemp /tmp/upload/.iptvbridge-diag.XXXXXX 2>/dev/null) ||
+            tmp="/tmp/upload/.iptvbridge-diag.tmp.$$"
         sh "$BASE" log >"$tmp" && mv -f "$tmp" "$DIAG" || { rm -f "$tmp"; exit 1; }
         http_response "$1" ;;
     *) exit 1 ;;
