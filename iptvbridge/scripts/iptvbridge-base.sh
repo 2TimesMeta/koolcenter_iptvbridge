@@ -129,13 +129,49 @@ start_bridge() {
         fail "建桥失败，请检查上面的固件报错"; return 1
     fi
 }
+# 读桥的 operstate。网桥刚建好、端口还没进入 forwarding 时，内核会先返回
+# unknown（实测 GT-AC5300 / 388 平台都是 1 秒内转为 up）。这里只对 unknown
+# 做短暂重试，up/down 立即返回，避免拖慢正常查询。
+bridge_state() {
+    _bs=""
+    _bs_i=0
+    while [ "$_bs_i" -lt 2 ]; do
+        _bs=$(cat "$SYS/$br/operstate" 2>/dev/null)
+        [ "$_bs" = "unknown" ] || break
+        _bs_i=$((_bs_i + 1))
+        sleep 1
+    done
+    [ -n "$_bs" ] || _bs="unknown"
+    printf '%s' "$_bs"
+}
+# 关闭 / 未运行时也能显示出「将来会用的那套配置」。
+# 这里不走 config()：它会校验接口是否存在、是否互为同口，关闭状态下这些
+# 都还没意义，用户就想知道当前存的是什么。
+config_desc() {
+    _cd_wan=$(get wan); _cd_lan=$(get lan); _cd_vid=$(get vid)
+    [ -n "$_cd_vid" ] || _cd_vid=43
+    # LAN 留空时与 config() 一致：退回 br0 的最后一个成员口
+    if [ -z "$_cd_lan" ]; then
+        for _P in $(ls "$SYS/br0/brif" 2>/dev/null); do
+            [ -n "$_P" ] && _cd_lan="$_P"
+        done
+    fi
+    [ -n "$_cd_wan" ] || _cd_wan="(未配置)"
+    [ -n "$_cd_lan" ] || _cd_lan="(未配置)"
+    printf '%s(vlan%s) ↔ %s(vlan%s)' "$_cd_wan" "$_cd_vid" "$_cd_lan" "$_cd_vid"
+}
 status() {
     if [ "$(get enable)" != 1 ]; then
-        if [ -s "$STATE" ]; then echo '已关闭（有待清理接口）|—|—'; else echo '已关闭|—|—'; fi
+        if [ -s "$STATE" ]; then
+            printf '已关闭（有待清理接口）|%s|残留 %s 个接口\n' \
+                "$(config_desc)" "$(grep -c . "$STATE" 2>/dev/null)"
+        else
+            printf '已关闭|%s|无残留\n' "$(config_desc)"
+        fi
     elif config && complete; then
-        printf '运行中|%s: %s %s|up=%s\n' "$br" "$wv" "$lv" "$(cat "$SYS/$br/operstate")"
+        printf '运行中|%s: %s %s|up=%s\n' "$br" "$wv" "$lv" "$(bridge_state)"
     else
-        echo '未运行|—|—'
+        printf '未运行|%s|无残留\n' "$(config_desc)"
     fi
 }
 case "$1" in
