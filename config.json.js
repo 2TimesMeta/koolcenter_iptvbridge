@@ -9,5 +9,5 @@
     "module": "iptvbridge",
     "tags": "IPTV 网络",
     "title": "IPTV 单线桥",
-    "version": "1.0.6"
+    "version": "1.0.7"
 }

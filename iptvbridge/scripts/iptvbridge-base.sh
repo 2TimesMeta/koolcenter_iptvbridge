@@ -51,6 +51,24 @@ config() {
     br=brv$vid; wv=$wan.$vid; lv=$lan.$vid
     [ "${#wv}" -le 15 ] && [ "${#lv}" -le 15 ]
 }
+# 判断 <iface>.<vid> 是否确实是父口上的同名 VLAN 标签口。
+vlan_match() {
+    [ -d "$SYS/$1" ] && [ -f "/proc/net/vlan/$1" ] || return 1
+    [ "$(awk '/^Device:/ {print $2; exit}' "/proc/net/vlan/$1")" = "$2" ] || return 1
+    [ "$(awk '/VID:/ {print $3; exit}' "/proc/net/vlan/$1")" = "$3" ]
+}
+# 现存接口是否正好是当前配置会建出来的那一套。升级、重装或 /var/run 被清理
+# 之后，本插件上次建的桥会失去 ifindex 记录；只有拓扑完全对得上才认领，多一
+# 个成员、少一个成员或 VLAN 父口 / VID 不符都按外部占用处理。
+topology() {
+    [ -d "$SYS/$br/bridge" ] || return 1
+    vlan_match "$wv" "$wan" "$vid" && vlan_match "$lv" "$lan" "$vid" || return 1
+    set -- $(ls "$SYS/$br/brif" 2>/dev/null)
+    [ "$#" -eq 2 ] || return 1
+    for _member in "$@"; do
+        [ "$_member" = "$wv" ] || [ "$_member" = "$lv" ] || return 1
+    done
+}
 owned() {
     [ -f "$STATE" ] && [ -r "$SYS/$1/ifindex" ] || return 1
     grep -Fxq "$1 $(cat "$SYS/$1/ifindex")" "$STATE"
@@ -58,11 +76,23 @@ owned() {
 remember() {
     idx=$(cat "$SYS/$1/ifindex") && printf '%s %s\n' "$1" "$idx" >>"$STATE"
 }
+# 认领现存且与当前配置一致的接口，补回 ifindex 记录。
+adopt() {
+    topology || return 1
+    for _name in "$br" "$wv" "$lv"; do
+        owned "$_name" || remember "$_name" || return 1
+    done
+}
 complete() {
     owned "$br" && owned "$wv" && owned "$lv" &&
         [ -d "$SYS/$br/brif/$wv" ] && [ -d "$SYS/$br/brif/$lv" ]
 }
 stop_bridge() {
+    # 运行态记录丢失时（旧版建的桥、升级或 /var/run 被清理），先证明现存接口
+    # 就是当前配置这一套再认领；证明不了就原样保留，不碰别人的接口。
+    if [ ! -s "$STATE" ] && config >/dev/null 2>&1 && topology; then
+        adopt || return 1
+    fi
     [ -s "$STATE" ] || return 0
     # 保留固件或用户后来接管的接口。
     while read -r name idx; do
@@ -117,6 +147,17 @@ start_bridge() {
     config || { fail "请选择两个不同的有效接口，VLAN ID 范围为 2–4094"; return 1; }
     [ -d "$SYS/$wan" ] && [ -d "$SYS/$lan" ] || { fail "找不到配置的接口 $wan 或 $lan"; return 1; }
     if complete; then set_options; return $?; fi
+    # 升级 / 重装后运行态可能已丢失。现存桥只要与当前配置完全一致，就沿用并
+    # 认领，而不是当成外部占用：桥上可能正在转发 IPTV，拆了重建会打断业务。
+    if topology; then
+        adopt || { fail "无法接管已存在的 $br"; return 1; }
+        msg "接管已存在的 $br（$wv ↔ $lv）"
+        set_options || return 1
+        ip link set "$wv" up && ip link set "$lv" up && ip link set "$br" up ||
+            { fail "接管 $br 后拉起接口失败"; return 1; }
+        complete || { fail "接管 $br 后成员校验失败"; return 1; }
+        return 0
+    fi
     for name in "$br" "$wv" "$lv"; do
         if [ -e "$SYS/$name" ] && ! owned "$name"; then
             fail "$name 已被其它配置使用，已保留原接口"; return 1
@@ -165,10 +206,12 @@ status() {
         if [ -s "$STATE" ]; then
             printf '已关闭（有待清理接口）|%s|残留 %s 个接口\n' \
                 "$(config_desc)" "$(grep -c . "$STATE" 2>/dev/null)"
+        elif config >/dev/null 2>&1 && topology; then
+            printf '已关闭（存在残留桥）|%s|残留 3 个接口\n' "$(config_desc)"
         else
             printf '已关闭|%s|无残留\n' "$(config_desc)"
         fi
-    elif config && complete; then
+    elif config && topology; then
         printf '运行中|%s: %s %s|up=%s\n' "$br" "$wv" "$lv" "$(bridge_state)"
     else
         printf '未运行|%s|无残留\n' "$(config_desc)"

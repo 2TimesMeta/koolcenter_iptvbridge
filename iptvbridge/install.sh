@@ -12,14 +12,8 @@ echo_date "=====================================================================
 echo_date "                        IPTV 单线桥 插件安装"
 echo_date "========================================================================"
 
-# 旧离线版没有记录 ifindex，请先由旧版本释放其桥。
-old_bridge=$(dbus get iptvbridge_last_br)
-case "$old_bridge" in
-    brv[0-9]*) if [ -d "/sys/class/net/$old_bridge/bridge" ] && [ ! -s /var/run/iptvbridge/interfaces ]; then
-        echo_date "请先在旧版 IPTV 单线桥页面关闭桥接，再重新安装。"
-        exit 1
-    fi ;;
-esac
+# 1.0.4 及更早版本建的桥没有 ifindex 记录。1.0.7 起改为按拓扑认领现存接口，
+# 升级时不再要求先去旧版页面关桥；下面的 start 会直接接管正在运行的桥。
 set -e
 # 1. 复制文件
 mkdir -p /koolshare/scripts /koolshare/webs /koolshare/res /koolshare/init.d

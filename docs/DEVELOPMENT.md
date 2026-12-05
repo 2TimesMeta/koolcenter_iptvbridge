@@ -4,7 +4,7 @@ IPTV 单线桥：在路由器上创建 IPTV VLAN 透明二层桥，让普通 LAN
 同一个物理 LAN 口。
 
 - 模块名：`iptvbridge`
-- 当前版本：`1.0.3`
+- 当前版本：`1.0.7`
 - 适用平台：`.valid` 声明 `hnd` / `mtk` / `qca`
 - 规范条文见 [SPEC.md](SPEC.md)
 
@@ -50,8 +50,8 @@ lan4 接 IPTV 盒子，盒子自己按 VLAN 拨号/组播。
 | S99 | `ks-wan-start.sh`（开机 / WAN 重拨） | `start` / `stop` / `restart` / `kill` | `enable=1` 时重建桥 |
 | N99 | `ks-nat-start.sh`（防火墙 / NAT 重启） | `start_nat` | `enable=1` 时校准（幂等重建） |
 
-`start` / `boot_up` / `start_nat` / `restart` 都走同一个幂等分支：桥已存在时
-`ip link add` / `brctl addif` 失败被忽略，不会破坏正在运行的桥。
+`start` / `boot_up` / `start_nat` / `restart` 都走同一个幂等分支：桥与两个
+VLAN 成员都在时只校准 snooping / querier，不会拆掉正在运行的桥。
 
 ### 3.2 网页后端
 
@@ -79,12 +79,13 @@ GET  /_temp/iptvbridge_log.txt  → 诊断日志正文（以 IPTVBRIDGEDONE 结�
 | `iptvbridge_vid` | `43` | VLAN ID，2–4094，非法值回落 43 |
 | `iptvbridge_snooping` | `0` | 桥 multicast_snooping |
 | `iptvbridge_querier` | `0` | 桥 multicast_querier |
-| `iptvbridge_last_br` | 运行态 | 上次创建的桥名（换 VLAN 后仍能拆干净） |
-| `iptvbridge_last_wanv` | 运行态 | 上次的 WAN 侧 VLAN 子接口 |
-| `iptvbridge_last_lanv` | 运行态 | 上次的 LAN 侧 VLAN 子接口 |
 | `iptvbridge_version` | 版本 | 由 install.sh 写入 |
 
-所有字段在 `load_config` / `apply_defaults` 里做白名单清洗：
+> `iptvbridge_last_br` / `_last_wanv` / `_last_lanv` 是 1.0.4 及更早版本的
+> 运行态键，1.0.5 起改用 `/var/run/iptvbridge/interfaces` 记录 ifindex，不再
+> 写入这三个键；卸载脚本仍会清理它们。
+
+所有字段在 `config()` 里做白名单清洗：
 
 - `vid`：非数字或超出 2–4094 → 43；
 - 接口名：只允许 `[A-Za-z0-9._-]`，防止把非法字符拼进 `ip`/`brctl` 命令；
@@ -92,7 +93,7 @@ GET  /_temp/iptvbridge_log.txt  → 诊断日志正文（以 IPTVBRIDGEDONE 结�
 
 ## 5. 桥的建立与拆除
 
-建立（`do_start`）：
+建立（`start_bridge`）：
 
 ```sh
 ip link add link <wan> name <wan>.<vid> type vlan id <vid>
@@ -105,23 +106,29 @@ echo <snooping> > /sys/class/net/brv<vid>/bridge/multicast_snooping
 echo <querier>  > /sys/class/net/brv<vid>/bridge/multicast_querier
 ```
 
-拆除（`do_stop`）同时处理「当前配置」与「上次运行记录」两套名字，因此改过
-VLAN ID 或接口后点关闭也能拆干净。
+接口所有权按「名称 + ifindex」记在 `/var/run/iptvbridge/interfaces`
+（`owned` / `remember`）。该目录在 tmpfs 上，重启或 `/var/run` 被清理后记录
+会消失，而旧版本（1.0.4 及更早）创建的桥本来就没有这条记录。因此：
 
-> `do_start` 会先 `wait_iface` 等物理接口出现（最多 30 秒），避免开机早期
-> 网口还没注册就建桥失败。
+- `start_bridge` 在建桥前先做拓扑比对（`topology`）：`brv<vid>` 必须是一个
+  桥，成员恰好只有 `<wan>.<vid>` 与 `<lan>.<vid>`，且两个 VLAN 的父口与 VID
+  都与当前配置一致。全部符合时用 `adopt` 补记 ifindex 直接接管，**不拆桥**，
+  避免打断正在转发的 IPTV；任何一项不符都按外部占用保留原接口。
+- `stop_bridge` 在运行态记录为空时也先做同样的比对，符合才认领后拆除；不符合
+  则原样保留，不碰别人的接口。
+- 拆除时仍逐个校验 ifindex 与端口归属，端口被固件或其它插件接走时保留并报错。
 
 ## 6. 状态判定
 
-`do_status` 返回三字段 `状态|桥信息|flags`：
+`status` 返回三字段 `状态|桥信息|flags`：
 
 | 状态 | 条件 |
 | --- | --- |
-| 已关闭 | `enable!=1` 且桥不存在 |
-| 已关闭（存在残留桥） | `enable!=1` 但桥还在 |
-| 运行中 | 桥存在且两个 VLAN 子接口都是成员 |
-| 桥存在但成员不完整 | 桥在，成员缺 |
-| 未运行 | 桥不存在 |
+| 已关闭 | `enable!=1`，且没有记录、也没有与配置一致的桥 |
+| 已关闭（有待清理接口） | `enable!=1`，运行态记录里还有接口 |
+| 已关闭（存在残留桥） | `enable!=1`，记录为空但现存桥与当前配置完全一致 |
+| 运行中 | `enable=1`，现存桥与两个 VLAN 成员与当前配置完全一致（不论是否在记录里） |
+| 未运行 | 其余情况（配置无效、桥不存在或成员不符） |
 
 ## 7. 接口候选（`ifaces`）
 
@@ -157,10 +164,10 @@ ls /sys/class/net | grep -E 'brv43|eth1\.43|lan4\.43'   # 应为空
 
 ## 10. 维护提示
 
-- 新增设置项：改 `config.json.js` 不需要动，只需在 `install.sh` 默认值、
-  `apply_defaults` / `sanitize`、ASP 表单、`uninstall.sh` 清理列表四处同步；
-- 新增桥参数（如 `multicast_router`）：只改 `iptvbridge-base.sh` 的 `do_start`，
-  状态展示同步改 `do_status`；
+- 新增设置项：`config.json.js` 不用动，只需在 `install.sh` 默认值、`config()`
+  校验、ASP 表单、`uninstall.sh` 清理列表四处同步；
+- 新增桥参数（如 `multicast_router`）：只改 `iptvbridge-base.sh` 的
+  `create_bridge` / `set_options`，状态展示同步改 `status`；
 - 任何拼进 shell 命令的用户输入都必须先过 `sanitize`。
 
 ## 按钮语义
