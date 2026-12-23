@@ -4,7 +4,7 @@ IPTV 单线桥：在路由器上创建 IPTV VLAN 透明二层桥，让普通 LAN
 同一个物理 LAN 口。
 
 - 模块名：`iptvbridge`
-- 当前版本：`1.0.7`
+- 当前版本：`1.0.8`
 - 适用平台：`.valid` 声明 `hnd` / `mtk` / `qca`
 - 规范条文见 [SPEC.md](SPEC.md)
 
