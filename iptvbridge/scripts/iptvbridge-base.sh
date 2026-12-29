@@ -119,13 +119,28 @@ stop_bridge() {
     done <"$STATE"
     rm -f "$STATE"
 }
+have_bcm_mcast() {
+    command -v bcmmcastctl >/dev/null 2>&1
+}
+# 博通平台（如 AC86U / Linux 4.1）的 bcm_mcast 在非原生 br0 的网桥上不会维护
+# 组播转发表，且内核 sysfs 可能没有 multicast_snooping 文件；驱动默认的
+# snooping 会把机顶盒直播的组播流当“未知组播”丢弃（直播十几秒后黑屏）。
+# 直接用 bcmmcastctl 设置驱动的 snooping 模式：0 关闭、1 标准；
+# -p 1 为 IGMP，-p 2 为 MLD。
+bcm_mcast_options() {
+    have_bcm_mcast || return 0
+    for proto in 1 2; do
+        bcmmcastctl mode -i "$br" -p "$proto" -m "$snoop" ||
+            { fail "bcmmcastctl 设置 $br 的 snooping 失败（-p $proto）"; return 1; }
+    done
+}
 set_options() {
     for opt in multicast_snooping multicast_querier; do
         file=$SYS/$br/bridge/$opt
         case "$opt" in multicast_snooping) value=$snoop ;; *) value=$query ;; esac
         if [ -f "$file" ]; then
             [ "$(cat "$file")" = "$value" ] || echo "$value" >"$file" || return 1
-        elif [ "$value" != 0 ]; then
+        elif [ "$value" != 0 ] && ! { [ "$opt" = multicast_snooping ] && have_bcm_mcast; }; then
             fail "固件未提供 $opt，无法启用此选项"; return 1
         fi
     done
@@ -140,13 +155,13 @@ create_bridge() {
     create_vlan "$wan" "$wv" && create_vlan "$lan" "$lv" &&
         brctl addif "$br" "$wv" && brctl addif "$br" "$lv" &&
         set_options && ip link set "$wv" up && ip link set "$lv" up &&
-        ip link set "$br" up && complete
+        ip link set "$br" up && bcm_mcast_options && complete
 }
 start_bridge() {
     [ "$(get enable)" = 1 ] || return 0
     config || { fail "请选择两个不同的有效接口，VLAN ID 范围为 2–4094"; return 1; }
     [ -d "$SYS/$wan" ] && [ -d "$SYS/$lan" ] || { fail "找不到配置的接口 $wan 或 $lan"; return 1; }
-    if complete; then set_options; return $?; fi
+    if complete; then set_options && bcm_mcast_options; return $?; fi
     # 升级 / 重装后运行态可能已丢失。现存桥只要与当前配置完全一致，就沿用并
     # 认领，而不是当成外部占用：桥上可能正在转发 IPTV，拆了重建会打断业务。
     if topology; then
@@ -155,6 +170,7 @@ start_bridge() {
         set_options || return 1
         ip link set "$wv" up && ip link set "$lv" up && ip link set "$br" up ||
             { fail "接管 $br 后拉起接口失败"; return 1; }
+        bcm_mcast_options || return 1
         complete || { fail "接管 $br 后成员校验失败"; return 1; }
         return 0
     fi
