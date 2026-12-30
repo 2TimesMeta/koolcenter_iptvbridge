@@ -1,3 +1,11 @@
+1.0.9
+- fix：博通机型（如 RT-AC86U）直播十几秒后黑屏。桥的 multicast snooping 在
+      博通固件上由 bcm_mcast / bcmmcastctl 控制，桥的 multicast_snooping sysfs
+      在部分固件上不存在，只写 sysfs 关不掉硬件嗅探；brv<vid> 又不是原生 br0，
+      驱动维护不了 MDB，直播组播被当成未知组播丢弃。现在检测到 bcmmcastctl 时，
+      按 snooping 开关把桥的两个端口设为模式 0（关闭并泛洪）/ 1（开启但泛洪）。
+      同时把 set_options 挪到接口拉起之后执行，bcmmcastctl 需要桥和端口已 up。
+
 1.0.8
 - ui：全新页面，按 ROG / TUF / 天选 / 灵耀皮肤配色并自动适配浅色主题；
       卡片式展示运行状态与桥接设置，状态改为带颜色标识的徽标。

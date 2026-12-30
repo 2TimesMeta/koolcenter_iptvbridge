@@ -1,6 +1,6 @@
 #!/bin/sh
 # IPTV 单线桥。只记录并回收本次开机由本插件创建的接口。
-PATH="$PATH:/koolshare/bin"
+PATH="$PATH:/koolshare/bin:/usr/sbin:/sbin"
 RUN=/var/run/iptvbridge
 STATE=$RUN/interfaces
 SYS=/sys/class/net
@@ -120,12 +120,26 @@ stop_bridge() {
     rm -f "$STATE"
 }
 set_options() {
+    # 博通机型（bcm_mcast 驱动）的硬件组播嗅探由 bcmmcastctl 控制，不读桥的
+    # multicast_snooping sysfs（部分固件上这个文件不存在）。brvXXXX 这类非 br0
+    # 的桥上驱动维护不了 MDB，嗅探开着时直播组播会被当成未知组播丢弃
+    # （RT-AC86U 实测：点播正常，直播十几秒后黑屏）。模式 0 = 关闭嗅探并泛洪
+    # 组播，1 = 开启嗅探但泛洪未知组播，2 = 开启嗅探并丢弃未知组播。
+    # 这里与软件 snooping 保持一致：关对应 0，开对应 1。没有该命令的平台跳过。
+    if command -v bcmmcastctl >/dev/null 2>&1; then
+        if [ "$snoop" = 0 ]; then _bcm_mode=0; else _bcm_mode=1; fi
+        for _bcm_port in 1 2; do
+            bcmmcastctl mode -i "$br" -p "$_bcm_port" -m "$_bcm_mode" >/dev/null 2>&1 ||
+                msg "bcmmcastctl 设置 $br 端口 $_bcm_port 为模式 $_bcm_mode 失败"
+        done
+    fi
     for opt in multicast_snooping multicast_querier; do
         file=$SYS/$br/bridge/$opt
         case "$opt" in multicast_snooping) value=$snoop ;; *) value=$query ;; esac
         if [ -f "$file" ]; then
             [ "$(cat "$file")" = "$value" ] || echo "$value" >"$file" || return 1
-        elif [ "$value" != 0 ]; then
+        elif [ "$value" != 0 ] &&
+            ! { [ "$opt" = multicast_snooping ] && command -v bcmmcastctl >/dev/null 2>&1; }; then
             fail "固件未提供 $opt，无法启用此选项"; return 1
         fi
     done
@@ -139,8 +153,8 @@ create_bridge() {
     remember "$br" || { brctl delbr "$br"; return 1; }
     create_vlan "$wan" "$wv" && create_vlan "$lan" "$lv" &&
         brctl addif "$br" "$wv" && brctl addif "$br" "$lv" &&
-        set_options && ip link set "$wv" up && ip link set "$lv" up &&
-        ip link set "$br" up && complete
+        ip link set "$wv" up && ip link set "$lv" up &&
+        ip link set "$br" up && set_options && complete
 }
 start_bridge() {
     [ "$(get enable)" = 1 ] || return 0

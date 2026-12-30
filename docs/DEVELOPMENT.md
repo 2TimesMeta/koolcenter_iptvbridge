@@ -106,6 +106,15 @@ echo <snooping> > /sys/class/net/brv<vid>/bridge/multicast_snooping
 echo <querier>  > /sys/class/net/brv<vid>/bridge/multicast_querier
 ```
 
+博通机型（`hnd`，`bcm_mcast` 驱动）的硬件组播嗅探不读桥的
+`multicast_snooping` sysfs（部分固件上这个文件不存在），而由 `bcmmcastctl`
+控制。`brv<vid>` 不是原生 `br0`，驱动维护不了它的 MDB，嗅探开着时直播组播
+会被当成未知组播丢弃（RT-AC86U 上表现为点播正常、直播十几秒后黑屏）。因此
+`set_options` 在检测到 `bcmmcastctl` 时同步设置桥的两个端口：`snooping=0`
+对应模式 `0`（关闭嗅探并泛洪组播），`snooping=1` 对应模式 `1`（开启嗅探但
+泛洪未知组播）。`bcmmcastctl` 不可用的平台（`mtk` / `qca`）自动跳过；开启
+snooping 且桥没有该 sysfs 时，只要存在 `bcmmcastctl` 也算支持。
+
 接口所有权按「名称 + ifindex」记在 `/var/run/iptvbridge/interfaces`
 （`owned` / `remember`）。该目录在 tmpfs 上，重启或 `/var/run` 被清理后记录
 会消失，而旧版本（1.0.4 及更早）创建的桥本来就没有这条记录。因此：
