@@ -1,3 +1,17 @@
+1.1.0
+- feat：支持 LAN 口由交换芯片聚合的机型（先支持 TUF-BE6500 / TUF_6500 与 RT-BE50
+      的 QCA8386/8384）。固件 `lan_ifnames` / br0 里是 VLAN 子接口时，自动还原
+      LAN 父口（如 eth1.1 → eth1），并在页面上自动列出 LAN1/LAN2/LAN3 物理口；
+      通过 `ssdk_sh` 在交换芯片里创建 IPTV VLAN（CPU 口 unmodified、目标 LAN 口
+      tagged），同时保留目标口在 VLAN1 的 untagged 成员和 PVID，普通 LAN 不受影响。
+      关闭时按记录的交换芯片状态回收，不碰其它配置；升级/固件重置后会重新补建。
+- feat：WAN/LAN 下拉接口自动探测更完整：VLAN 子接口自动解析父口，`lan_ifnames`
+      为空时依次退回 br0 成员与系统网卡，WAN nvram 缺失时自动找非 LAN 物理口。
+- ui：新增「LAN 物理口」下拉，仅对支持的聚合交换芯片机型显示；接口探测、默认值、
+      状态显示都会自动识别，不再需要手填 `eth1.1`。
+- fix：把脚本中的 `command -v` 换成 `which`，修复部分固件（如 TUF-BE6500）
+      busybox 没有 `command` 内建导致探测静默失败的问题。
+
 1.0.9
 - fix：博通机型（如 RT-AC86U）直播十几秒后黑屏。桥的 multicast snooping 在
       博通固件上由 bcm_mcast / bcmmcastctl 控制，桥的 multicast_snooping sysfs

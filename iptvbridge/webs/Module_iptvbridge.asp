@@ -208,13 +208,14 @@ helpcontent[99] = new Array("",
 	"选择接 IPTV 设备或下游路由器的物理 LAN 接口，共享交换芯片的机型只显示 CPU 侧父口；下游交换机也须放行运营商 VLAN。",
 	"IPTV 使用的 VLAN ID。各地运营商不同，请向你的宽带运营商确认（常见为 43）。留空按 43 处理；插件会自动创建 brv<VID> 和对应的 VLAN 子接口。",
 	"组播 snooping：默认关闭。当前桥只有两个端口，作为透明 IPTV 二层桥时不需要开启。",
-	"组播 querier：默认关闭。桥本身没有 IP，不应主动成为组播查询器。"
+	"组播 querier：默认关闭。桥本身没有 IP，不应主动成为组播查询器。",
+	"选择 IPTV 设备或下游交换机实际连接的 LAN 物理口。共享交换芯片的机型会按本机型号自动列出 LAN1/LAN2/LAN3；插件把该口以 tagged 方式加入 IPTV VLAN，同时保留它在普通 LAN VLAN1 中的 untagged 流量。"
 );
 function E(id){ return document.getElementById(id); }
 function init(){ show_menu(menu_hook); build_hint_links(); register_event(); get_dbus_data(); check_status(); setTimeout(applyThemeContrast,60); }
 function menu_hook(title,tab){ tabtitle[tabtitle.length-1]=new Array("","IPTV 单线桥"); tablink[tablink.length-1]=new Array("","Module_iptvbridge.asp"); }
 function build_hint_links(){
-	var hint_map=[["th_wan",1],["th_lan",2],["th_vid",3],["th_snooping",4],["th_querier",5]];
+	var hint_map=[["th_wan",1],["th_lan",2],["th_vid",3],["th_snooping",4],["th_querier",5],["th_swport",6]];
 	for(var i=0;i<hint_map.length;i++){var el=E(hint_map[i][0]);if(el) el.innerHTML='<a class="hintstyle" href="javascript:void(0);" onClick="openHint(99,'+hint_map[i][1]+');">'+el.innerHTML+'</a>';}
 }
 function parseRgb(str){if(!str)return null;var m=str.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);if(!m)return null;var a=typeof m[4]==="undefined"?1:parseFloat(m[4]);if(a===0)return null;return[parseInt(m[1],10),parseInt(m[2],10),parseInt(m[3],10)];}
@@ -233,19 +234,32 @@ function build_iface_select(sid,list,def){
 	var sel=E(sid),inp=E(sid+"_custom");if(!sel)return;var saved=dbus[sid]||"",seen={},items=String(list||"").split(/\s+/);sel.options.length=0;
 	for(var i=0;i<items.length;i++){if(!items[i]||seen[items[i]])continue;seen[items[i]]=1;sel.options[sel.options.length]=new Option(items[i],items[i]);}
 	sel.options[sel.options.length]=new Option("其它（手动输入）",IFACE_CUSTOM);
+	if(saved&&!seen[saved]){var base=String(saved).replace(/\..*$/,"");if(base&&seen[base])saved=base;}
 	if(saved&&!seen[saved]){sel.value=IFACE_CUSTOM;if(inp)inp.value=saved;}else if(saved){sel.value=saved;}else if(seen[def]){sel.value=def;}else if(sel.options.length){sel.selectedIndex=0;}
 	toggle_iface_custom(sid);
+}
+function build_swport_select(list){
+	var row=E("row_swport"),sel=E("iptvbridge_swport");if(!row||!sel)return;
+	var items=String(list||"").split(/\s+/),seen={},shown=[];sel.options.length=0;
+	for(var i=0;i<items.length;i++){if(!items[i]||seen[items[i]])continue;seen[items[i]]=1;shown.push(items[i]);}
+	if(!shown.length){row.style.display="none";sel.value="";return;}
+	row.style.display="";
+	sel.options[sel.options.length]=new Option("请选择 IPTV 所接的 LAN 口","");
+	for(var j=0;j<shown.length;j++){sel.options[sel.options.length]=new Option(shown[j]+" 口",shown[j]);}
+	var saved=dbus["iptvbridge_swport"]||"";
+	if(saved&&!seen[saved]){sel.options[sel.options.length]=new Option(saved,saved);}
+	sel.value=saved;
 }
 function toggle_iface_custom(sid){var sel=E(sid),inp=E(sid+"_custom");if(sel&&inp)inp.style.display=sel.value==IFACE_CUSTOM?"":"none";}
 function iface_value(sid){var sel=E(sid);if(!sel)return"";if(sel.value==IFACE_CUSTOM){var inp=E(sid+"_custom");return inp?String(inp.value).replace(/^\s+|\s+$/g,""):"";}return sel.value;}
 function fill_iface_selects(callback){
 	var id=parseInt(Math.random()*100000000),postData={"id":id,"method":"iptvbridge_config.sh","params":["ifaces"],"fields":""};
-	$.ajax({type:"POST",url:"/_api/",data:JSON.stringify(postData),dataType:"json",async:true,success:function(response){var p=String(response.result).split("|");build_iface_select("iptvbridge_wan",p[0],"");build_iface_select("iptvbridge_lan",p[1],"lan4");if(callback)callback(true);},error:function(){if(callback)callback(false);}});
+	$.ajax({type:"POST",url:"/_api/",data:JSON.stringify(postData),dataType:"json",async:true,success:function(response){var p=String(response.result).split("|");build_iface_select("iptvbridge_wan",p[0],"");build_iface_select("iptvbridge_lan",p[1],"lan4");build_swport_select(p[2]);if(callback)callback(true);},error:function(){if(callback)callback(false);}});
 }
 function refresh_ifaces(){
-	var msg=E("iface_refresh_msg"),cur_wan=iface_value("iptvbridge_wan"),cur_lan=iface_value("iptvbridge_lan"),old_wan=dbus["iptvbridge_wan"],old_lan=dbus["iptvbridge_lan"];
-	if(msg)msg.innerHTML="刷新中...";dbus["iptvbridge_wan"]=cur_wan;dbus["iptvbridge_lan"]=cur_lan;
-	fill_iface_selects(function(ok){dbus["iptvbridge_wan"]=old_wan;dbus["iptvbridge_lan"]=old_lan;if(msg){msg.innerHTML=ok?"接口列表已刷新":"刷新失败";setTimeout(function(){if(msg)msg.innerHTML="";},2500);}});
+	var msg=E("iface_refresh_msg"),swsel=E("iptvbridge_swport"),cur_wan=iface_value("iptvbridge_wan"),cur_lan=iface_value("iptvbridge_lan"),cur_sw=swsel?swsel.value:"",old_wan=dbus["iptvbridge_wan"],old_lan=dbus["iptvbridge_lan"],old_sw=dbus["iptvbridge_swport"];
+	if(msg)msg.innerHTML="刷新中...";dbus["iptvbridge_wan"]=cur_wan;dbus["iptvbridge_lan"]=cur_lan;dbus["iptvbridge_swport"]=cur_sw;
+	fill_iface_selects(function(ok){dbus["iptvbridge_wan"]=old_wan;dbus["iptvbridge_lan"]=old_lan;dbus["iptvbridge_swport"]=old_sw;if(msg){msg.innerHTML=ok?"接口列表已刷新":"刷新失败";setTimeout(function(){if(msg)msg.innerHTML="";},2500);}});
 }
 function conf2obj(){
 	if(E("iptvbridge_vid")&&dbus["iptvbridge_vid"])E("iptvbridge_vid").value=dbus["iptvbridge_vid"];
@@ -266,9 +280,11 @@ function check_status(){
 function save(flag){
 	var db_iptvbridge={};db_iptvbridge["iptvbridge_enable"]=flag?String(flag):"0";
 	db_iptvbridge["iptvbridge_wan"]=iface_value("iptvbridge_wan");db_iptvbridge["iptvbridge_lan"]=iface_value("iptvbridge_lan");
+	var _swsel=E("iptvbridge_swport");db_iptvbridge["iptvbridge_swport"]=_swsel?String(_swsel.value||""):"";
 	db_iptvbridge["iptvbridge_vid"]=String(E("iptvbridge_vid").value||"").replace(/^\s+|\s+$/g,"");
 	db_iptvbridge["iptvbridge_snooping"]=E("iptvbridge_snooping").checked?"1":"0";db_iptvbridge["iptvbridge_querier"]=E("iptvbridge_querier").checked?"1":"0";
 	if(flag&&(!db_iptvbridge["iptvbridge_wan"]||!db_iptvbridge["iptvbridge_lan"]||db_iptvbridge["iptvbridge_wan"]==db_iptvbridge["iptvbridge_lan"])){alert("请选择两个不同的接口。");return;}
+	if(flag&&E("row_swport")&&E("row_swport").style.display!="none"&&!db_iptvbridge["iptvbridge_swport"]){alert("请选择 IPTV 所接的 LAN 物理口。");return;}
 	var _vid=db_iptvbridge["iptvbridge_vid"];if(_vid!=""){var _v=parseInt(_vid,10);if(isNaN(_v)||_v<2||_v>4094){alert("VLAN ID 必须是 2-4094 之间的数字（留空按 43 处理）");return;}}
 	var id=parseInt(Math.random()*100000000),postData={"id":id,"method":"iptvbridge_config.sh","params":["web_submit"],"fields":db_iptvbridge};
 	$.ajax({type:"POST",url:"/_api/",data:JSON.stringify(postData),dataType:"json",success:function(response){if(response.result=="busy"){alert("已有配置操作正在执行。");return;}if(response.result==id)get_log(2);}});
@@ -316,13 +332,14 @@ function count_down_close(){if(count_down=="0"){hideALLoadingBar();return;}if(co
 				<table class="ib-settings-table"><tbody>
 					<tr><th id="th_wan">WAN 接口</th><td><select id="iptvbridge_wan" onchange="toggle_iface_custom('iptvbridge_wan')"></select><input type="text" id="iptvbridge_wan_custom" class="ib-input" style="display:none" placeholder="例：eth1"/></td></tr>
 					<tr><th id="th_lan">LAN 接口</th><td><select id="iptvbridge_lan" onchange="toggle_iface_custom('iptvbridge_lan')"></select><input type="text" id="iptvbridge_lan_custom" class="ib-input" style="display:none" placeholder="例：lan4"/></td></tr>
+					<tr id="row_swport" style="display:none"><th id="th_swport">LAN 物理口</th><td><select id="iptvbridge_swport"></select></td></tr>
 					<tr><th id="th_vid">VLAN ID</th><td><input type="text" id="iptvbridge_vid" class="ib-input" placeholder="43" inputmode="numeric"/><span class="ib-unit">留空按 43 处理，范围为 2–4094</span></td></tr>
 					<tr><th id="th_snooping">组播 snooping</th><td><label class="ib-switch ib-switch-sm" for="iptvbridge_snooping"><input id="iptvbridge_snooping" type="checkbox"/><span class="ib-slider"></span></label></td></tr>
 					<tr><th id="th_querier">组播 querier</th><td><label class="ib-switch ib-switch-sm" for="iptvbridge_querier"><input id="iptvbridge_querier" type="checkbox"/><span class="ib-slider"></span></label></td></tr>
 				</tbody></table>
 			</div>
 			<input type="hidden" id="iptvbridge_enable" value="" />
-			<div class="ib-note">点击设置项标签可查看详细说明。WAN、LAN 必须选择不同接口；下游交换机也需要放行运营商 IPTV VLAN。</div>
+			<div class="ib-note">点击设置项标签可查看详细说明。WAN、LAN 必须选择不同接口；LAN 物理口由固件机型自动识别，IPTV 与普通 LAN 共用该口的下游交换机也需要放行运营商 IPTV VLAN。</div>
 		</div>
 	</td></tr></table></td></tr></table></td></tr></table>
 	<div id="footer"></div>

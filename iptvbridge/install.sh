@@ -47,11 +47,21 @@ dbus set ${MODULE}_version="${PLUVER}"
 # 指向一个不存在的接口。
 _DEF_WAN=$(nvram get wan0_ifname 2>/dev/null)
 [ -n "${_DEF_WAN}" ] || _DEF_WAN="eth1"
-# LAN 默认取 br0 里的最后一个成员口（通常是离 WAN 最远的那个物理口）
+# LAN 默认走与页面相同的接口探测逻辑：会自动跳过 Wi-Fi、解析 VLAN 子接口
+# 的父口（如 eth1.1 -> eth1），共享交换芯片的机型只得到 CPU 侧父口。
 _DEF_LAN=""
+for _P in $(sh /koolshare/scripts/iptvbridge-base.sh ifaces 2>/dev/null | awk -F'|' '{print $2}'); do
+[ -n "${_P}" ] && _DEF_LAN="${_P}"
+done
+if [ -z "${_DEF_LAN}" ]; then
+# 探测失败时退回 br0 成员，并把 LAN 的 VLAN 子接口还原成父口。
 for _P in $(ls /sys/class/net/br0/brif 2>/dev/null); do
 [ -n "${_P}" ] && _DEF_LAN="${_P}"
 done
+if [ -n "${_DEF_LAN}" ] && [ -f "/proc/net/vlan/${_DEF_LAN}" ]; then
+_DEF_LAN=$(awk '/^Device:/ {print $2; exit}' "/proc/net/vlan/${_DEF_LAN}")
+fi
+fi
 [ -n "${_DEF_LAN}" ] || _DEF_LAN="lan4"
 [ "${_DEF_LAN}" = "${_DEF_WAN}" ] && _DEF_LAN="lan4"
 
@@ -72,6 +82,6 @@ fi
 
 sync
 echo_date "✅ IPTV 单线桥 安装完成，版本 v${PLUVER}"
-echo_date "   打开 软件中心 → IPTV 单线桥，配置 WAN/LAN/VLAN 后点击开启。"
+echo_date "   打开 软件中心 → IPTV 单线桥，确认 WAN/LAN/VLAN 与 LAN 物理口后点击开启。"
 echo_date "========================================================================"
 exit 0

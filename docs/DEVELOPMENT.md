@@ -4,8 +4,8 @@ IPTV 单线桥：在路由器上创建 IPTV VLAN 透明二层桥，让普通 LAN
 同一个物理 LAN 口。
 
 - 模块名：`iptvbridge`
-- 当前版本：`1.0.8`
-- 适用平台：`.valid` 声明 `hnd` / `mtk` / `qca`
+- 当前版本：`1.1.0`
+- 适用平台：`.valid` 声明 `hnd` / `mtk` / `qca` / `ipq32` / `ipq64`
 - 规范条文见 [SPEC.md](SPEC.md)
 
 ## 1. 它做什么
@@ -18,6 +18,17 @@ WAN(eth1) ── vlan43 ── brv43 ── vlan43 ── LAN(lan4)
 - 把两个子接口放进新建的桥 `brv<vid>`；
 - 普通 LAN 继续走 `br0` 的 untagged 流量，**不修改 br0、不改 nvram、不接管 igmpproxy**；
 - 默认关闭桥的 multicast snooping / querier，保持纯透明二层转发。
+
+LAN 口由交换芯片聚合的机型（如 TUF-BE6500 / TUF_6500、RT-BE50）：
+
+```text
+WAN(eth0) ── eth0.43 ── brv43 ── eth1.43 ── QCA8386/QCA8384
+                                               ├ CPU 口 0（unmodified）
+                                               └ 目标 LAN 口（tagged，仍留在 VLAN1 untagged）
+```
+
+固件给 `br0` 的是 VLAN 子接口（`eth1.1`），插件自动还原到父口 `eth1`，
+再在交换芯片里创建 VLAN43 并加入 CPU 口与所选物理 LAN 口，普通 LAN 流量不受影响。
 
 典型用途：光猫只给一条网线同时承载上网与 IPTV（VLAN 43），路由器 WAN 口接光猫，
 lan4 接 IPTV 盒子，盒子自己按 VLAN 拨号/组播。
@@ -66,7 +77,7 @@ GET  /_temp/iptvbridge_log.txt  → 诊断日志正文（以 IPTVBRIDGEDONE 结�
 | `web_submit` | 软件中心先把 fields 写进 dbus，再调用；脚本重新 `dbus export` 后清洗、落库、启停 |
 | `status` | 返回 `状态|桥成员|flags` |
 | `log` | 生成诊断日志到 `/tmp/upload/iptvbridge_log.txt` |
-| `ifaces` | 返回 `WAN候选|LAN候选|` 供下拉框使用 |
+| `ifaces` | 返回 `WAN候选|LAN候选|LAN物理口标签` 供下拉框使用 |
 | `version` | 返回 dbus 里的版本号 |
 
 ## 4. dbus 键
@@ -75,7 +86,8 @@ GET  /_temp/iptvbridge_log.txt  → 诊断日志正文（以 IPTVBRIDGEDONE 结�
 | --- | --- | --- |
 | `iptvbridge_enable` | `0` | 0 关闭 / 1 开启（提交时 2 也归一化为 1） |
 | `iptvbridge_wan` | `eth1` | WAN 侧物理接口 |
-| `iptvbridge_lan` | `lan4` | LAN 侧物理接口 |
+| `iptvbridge_lan` | `lan4` | LAN 侧物理父口（共享交换芯片时为 CPU 父口，如 `eth1`） |
+| `iptvbridge_swport` | 空 | 聚合 LAN 机型的 LAN 物理口标签（`LAN1`/`LAN2`/`LAN3`）；其它机型忽略 |
 | `iptvbridge_vid` | `43` | VLAN ID，2–4094，非法值回落 43 |
 | `iptvbridge_snooping` | `0` | 桥 multicast_snooping |
 | `iptvbridge_querier` | `0` | 桥 multicast_querier |
@@ -85,11 +97,38 @@ GET  /_temp/iptvbridge_log.txt  → 诊断日志正文（以 IPTVBRIDGEDONE 结�
 > 运行态键，1.0.5 起改用 `/var/run/iptvbridge/interfaces` 记录 ifindex，不再
 > 写入这三个键；卸载脚本仍会清理它们。
 
+运行态新增 `/var/run/iptvbridge/switch`（`swid vid port`），只在交换芯片
+模式下存在，记录插件拥有的 VLAN 表项，供关闭/改配置/固件重置后回收。
+
 所有字段在 `config()` 里做白名单清洗：
 
 - `vid`：非数字或超出 2–4094 → 43；
 - 接口名：只允许 `[A-Za-z0-9._-]`，防止把非法字符拼进 `ip`/`brctl` 命令；
 - 布尔项：只有 `1` 视为开。
+
+### 4.1 交换芯片后端（QCA8386/8384）
+
+由 `switch_info()` 根据 `productid`/`odmpid`/`model` 自动识别，目前支持：
+
+| 机型 | ssdk 设备 | LAN 标签 → 端口 |
+| --- | --- | --- |
+| TUF-BE6500 / TUF_6500 | `sw1` | LAN1→3、LAN2→2、LAN3→1 |
+| RT-BE50 | `sw1` | LAN1→1、LAN2→2、LAN3→3 |
+
+映射取自华硕 GPL 源码 `shared/sysdeps/qca/ipq53xx_qca8386.c` 的
+`vport_to_ssdkport`。普通每口独立网卡的机型不走该分支。
+
+`switch_up()` 执行（均 `ssdk_sh sw1 ...`）：
+
+1. `vlan entry create <vid>`（VLAN 已存在则检查是否正好是本插件要的拓扑）；
+2. `vlan member add <vid> 0 unmodified`（CPU 口）；
+3. `vlan member add <vid> <port> tagged`（目标 LAN 口，保留其 VLAN1 成员与 PVID）；
+4. 读回 `vlan entry find <vid>` 校验 member / tagged / untagged / unmodify；
+5. 写 `/var/run/iptvbridge/switch`。
+
+`switch_down()` 只在拓扑与记录一致时删成员和 VLAN 表项，发现其它配置占用就保留。
+固件 `__pre_config_switch()` 会清空 VLAN 表，所以每次 `start_bridge`（含 N99
+nat-start 与 S99 wan-start）都先确认交换芯片 VLAN，不存在时自动重建。
 
 ## 5. 桥的建立与拆除
 
@@ -126,6 +165,8 @@ snooping 且桥没有该 sysfs 时，只要存在 `bcmmcastctl` 也算支持。
 - `stop_bridge` 在运行态记录为空时也先做同样的比对，符合才认领后拆除；不符合
   则原样保留，不碰别人的接口。
 - 拆除时仍逐个校验 ifindex 与端口归属，端口被固件或其它插件接走时保留并报错。
+- 交换芯片模式再叠加一层所有权：`/var/run/iptvbridge/switch` 记录
+  `swid vid port`，读回 VLAN 表校验通过才清理；配置变化时先回收旧 VLAN 再建新表项。
 
 ## 6. 状态判定
 
@@ -137,14 +178,18 @@ snooping 且桥没有该 sysfs 时，只要存在 `bcmmcastctl` 也算支持。
 | 已关闭（有待清理接口） | `enable!=1`，运行态记录里还有接口 |
 | 已关闭（存在残留桥） | `enable!=1`，记录为空但现存桥与当前配置完全一致 |
 | 运行中 | `enable=1`，现存桥与两个 VLAN 成员与当前配置完全一致（不论是否在记录里） |
-| 未运行 | 其余情况（配置无效、桥不存在或成员不符） |
+| 未运行 | 其余情况（配置无效、桥不存在、成员不符，或交换芯片 VLAN 未就绪） |
 
 ## 7. 接口候选（`ifaces`）
 
-- WAN 候选：`nvram wan0_ifname` / `wan1_ifname` 优先，再补 `eth* / wan*`
-  （`eth0` 是 CPU 内部口，除非 nvram 明确把它当 WAN，否则不列）；
-- LAN 候选：`lan[0-9]*` 优先，没有时退回 `eth*`（排除 `eth0`）；
-- 去重后按空格拼接，页面端会再追加「其它（手动输入）」。
+- 返回值：`WAN候选|LAN候选|LAN物理口标签`（页面按 `|` 切分，旧字段位置不变）；
+- WAN 候选：`nvram wan0_ifname` / `wan1_ifname` 优先，为空时取系统里非 LAN 的
+  `eth*/lan*/wan*` 物理口；VLAN 子接口自动解析父口；
+- LAN 候选：`nvram lan_ifnames` 解析父口并过滤 Wi-Fi；为空时依次退回 `br0`
+  成员、系统物理网卡；与 WAN 重复的去掉；
+- LAN 物理口标签：只有识别到交换芯片聚合机型时返回 `LAN1 LAN2 LAN3`，页面
+  显示「LAN 物理口」下拉；普通机型返回空，页面保持原样隐藏该行；
+- 去重后按空格拼接，WAN/LAN 下拉仍支持「其它（手动输入）」。
 
 ## 8. 与固件 / 其它插件的关系
 
@@ -170,6 +215,17 @@ ls /sys/class/net | grep -E 'brv43|eth1\.43|lan4\.43'   # 应为空
 - `ip link add ... type vlan` 与 `brctl addbr` 均可用；
 - 离线安装、开启、重建、关闭、卸载全流程；
 - S99 / N99 钩子在 WAN 重拨与 NAT 重启后按预期触发。
+
+已验证（TUF-BE6500 / ipq64 / 3.0.0.6.102_57143_koolcenter，aarch64）：
+
+- `lan_ifnames=eth1.1 ath0 ...` → 页面 LAN 接口只显示父口 `eth1`，并自动
+  出现 LAN1/LAN2/LAN3 物理口下拉；默认 LAN 自动解析为 `eth1`；
+- 开启后交换芯片 `sw1` 出现 `[member]=CPU口|目标口`、CPU 口 unmodified、
+  目标口 tagged，目标口仍在 VLAN1 且 PVID=1；
+- 关闭后 VLAN 表恢复只有 VLAN1（`member 0xf / untagged 0xe / unmodify 0x1`），
+  `/var/run/iptvbridge/switch` 删除；
+- 普通 LAN 与 SSH 在整个开启/关闭过程中不断流；
+- 固件 `vlan entry flush`（或重启/服务重启）后再次 start/N99 能自动补建。
 
 ## 10. 维护提示
 

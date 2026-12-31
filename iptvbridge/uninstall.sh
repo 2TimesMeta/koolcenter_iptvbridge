@@ -22,11 +22,11 @@ rm -f /koolshare/scripts/uninstall_${MODULE}.sh
 rm -f /koolshare/webs/Module_${MODULE}.asp
 rm -f /koolshare/res/icon-${MODULE}.png
 rm -f /tmp/upload/${MODULE}_log.txt
-rm -f /tmp/upload/${MODULE}_diag.txt /var/run/iptvbridge/lock
+rm -f /tmp/upload/${MODULE}_diag.txt /var/run/iptvbridge/lock /var/run/iptvbridge/switch
 rmdir /var/run/iptvbridge 2>/dev/null
 rm -f /var/lock/${MODULE}.lock
 
-for K in enable wan lan vid snooping querier version last_br last_wanv last_lanv; do
+for K in enable wan lan vid swport snooping querier version last_br last_wanv last_lanv; do
 dbus remove ${MODULE}_${K} >/dev/null 2>&1
 done
 for K in install version name title description; do
